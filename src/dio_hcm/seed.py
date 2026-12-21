@@ -1,3 +1,4 @@
+import weakref
 from datetime import date
 
 from sqlalchemy import select
@@ -8,13 +9,24 @@ from dio_hcm.errors import ApiError
 from dio_hcm.models import PayElement, PayrollParam
 
 
+# Tenants cuya semilla ya está completa, por motor de base de datos. Evita dos consultas
+# en cada petición de nómina. Solo se marca cuando no faltó nada: si la semilla se
+# insertó en una transacción que luego se revierte, se vuelve a revisar.
+_seeded: "weakref.WeakKeyDictionary[object, set[str]]" = weakref.WeakKeyDictionary()
+
+
 def ensure_seed(db: Session, tenant_id: str) -> None:
+    bind = db.get_bind()
+    if tenant_id in _seeded.get(bind, ()):
+        return
+    complete = True
     codes = set(
         db.scalars(select(PayElement.code).where(PayElement.tenant_id == tenant_id)).all()
     )
     for spec in ELEMENT_SPECS:
         if spec.code in codes:
             continue
+        complete = False
         db.add(
             PayElement(
                 tenant_id=tenant_id,
@@ -32,6 +44,7 @@ def ensure_seed(db: Session, tenant_id: str) -> None:
     for key, value in PARAM_DEFAULTS.items():
         if key in present:
             continue
+        complete = False
         db.add(
             PayrollParam(
                 tenant_id=tenant_id,
@@ -41,6 +54,8 @@ def ensure_seed(db: Session, tenant_id: str) -> None:
             )
         )
     db.flush()
+    if complete:
+        _seeded.setdefault(bind, set()).add(tenant_id)
 
 
 def params_for(db: Session, tenant_id: str, on_date: date) -> Params:

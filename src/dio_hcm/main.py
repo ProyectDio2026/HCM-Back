@@ -30,7 +30,7 @@ def _problem(request: Request, status: int, code: str, title: str, detail: str |
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
-    engine = make_engine(settings.database_url)
+    engine = make_engine(settings.resolved_database_url(), settings.resolved_schema())
     align_schema(engine)
     app = FastAPI(title="Dio HCM API", version="0.1.0")
     app.state.settings = settings
