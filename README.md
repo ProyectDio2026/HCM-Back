@@ -8,13 +8,17 @@ Contrato: `proyecto_dio/contracts/openapi/hcm.openapi.yaml`.
 
 Python 3.12+ con FastAPI, SQLAlchemy y Alembic. En desarrollo la base es SQLite (`var/hcm.db`, relativa a esta carpeta). PostgreSQL usa el mismo esquema y, al migrar, activa row-level security con la variable de sesión `dio.tenant_id`.
 
-Hasta que existan la plataforma, MDM y el ERP, el servicio acepta la identidad de desarrollo en cabeceras y habla con adaptadores locales:
+MDM y el ERP se reemplazan por adaptadores locales mientras no existan.
 
-- `X-Tenant-Id` y `X-Actor-Id`: UUID
-- `X-Scopes`: permisos `hcm.*` separados por espacio
-- `X-Licensed-Modules`: debe incluir `hcm`
+### Ingreso
 
-Esas cabeceras las inyectará el gateway. No sustituyen al IdP.
+Solo se entra desde el portal DIO (proyecto Login); HCM no tiene login propio y no acepta identidad en cabeceras.
+
+1. El portal firma un token de un solo uso (audiencia `hcm`) con su `SSO_SECRET`.
+2. HCM-Front lo canjea en `POST /v1/hcm/auth/sso`: se verifica la firma con `HCM_SSO_SECRET` (la misma clave) y se devuelve una sesión de HCM firmada con `HCM_SESSION_SECRET`, con los permisos del rol que asignó Permisos.
+3. Cada petición lleva `Authorization: Bearer <sesión>`. Tenant, actor y permisos salen de esa sesión firmada; sin ella la API responde 401.
+
+Variables obligatorias (ver `.env.example`): `HCM_DATA_KEY`, `HCM_SSO_SECRET`, `HCM_SESSION_SECRET` y, para PostgreSQL, `HCM_DATABASE_URL` / `HCM_DATABASE_PASSWORD`.
 
 ```powershell
 python -m pip install -e ".[dev]"

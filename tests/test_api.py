@@ -54,12 +54,18 @@ def client(app):
 
 
 def headers(tenant=TENANT, actor=ACTOR, scopes=HR, licensed="hcm"):
-    return {
-        "X-Tenant-Id": tenant,
-        "X-Actor-Id": actor,
-        "X-Scopes": scopes,
-        "X-Licensed-Modules": licensed,
-    }
+    """Sesión firmada de HCM (como la que entrega POST /v1/hcm/auth/sso)."""
+    from dio_hcm.auth import create_session_token
+
+    token = create_session_token(
+        Settings(database_url="sqlite://").session_secret,
+        tenant_id=tenant,
+        user_id=actor,
+        scopes=scopes.split(),
+        licensed=licensed.replace(",", " ").split(),
+        minutes=5,
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 def ik(base=None, key=None):
@@ -513,3 +519,84 @@ def test_prima_run_can_share_the_period(client):
             for line in client.get(f"/v1/hcm/payroll-runs/{prima['id']}/lines", headers=headers()).json()["items"]
         }
     }
+
+
+# ---------- Ingreso solo desde el portal ----------
+
+
+def portal_token(**overrides):
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+
+    claims = {
+        "iss": "dio-login",
+        "aud": "hcm",
+        "sub": "ana",
+        "name": "Ana Ruiz",
+        "email": "ana@example.com",
+        "tenant_id": TENANT,
+        "actor_id": ACTOR,
+        "role": "hcm_readonly",
+        "exp": datetime.now(timezone.utc) + timedelta(seconds=60),
+    }
+    claims.update(overrides)
+    secret = overrides.pop("secret", None) or Settings(database_url="sqlite://").sso_secret
+    claims.pop("secret", None)
+    return jwt.encode(claims, secret, algorithm="HS256")
+
+
+def test_cabeceras_inventadas_no_dan_acceso(client):
+    """Lo que el navegador ponga en cabeceras ya no identifica a nadie."""
+    forged = {
+        "X-Tenant-Id": TENANT,
+        "X-Actor-Id": ACTOR,
+        "X-Scopes": HR,
+        "X-Licensed-Modules": "hcm",
+    }
+    response = client.get("/v1/hcm/employees", headers=forged)
+    assert response.status_code == 401
+    assert client.get("/v1/hcm/employees").status_code == 401
+    assert client.get("/v1/hcm/employees", headers={"Authorization": "Bearer basura"}).status_code == 401
+
+
+def test_sesion_firmada_con_otra_clave_no_sirve(client):
+    from dio_hcm.auth import create_session_token
+
+    fake = create_session_token(
+        "clave-de-un-atacante", tenant_id=TENANT, user_id=ACTOR, scopes=HR.split(), licensed=["hcm"], minutes=5
+    )
+    response = client.get("/v1/hcm/employees", headers={"Authorization": f"Bearer {fake}"})
+    assert response.status_code == 401
+
+
+def test_sso_del_portal_da_sesion_con_permisos_del_rol(client):
+    response = client.post("/v1/hcm/auth/sso", json={"token": portal_token()})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["user"]["role"] == "hcm_readonly"
+    assert body["user"]["tenant_id"] == TENANT
+    assert "hcm.employee.write" not in body["scopes"]
+    session = {"Authorization": f"Bearer {body['access_token']}"}
+
+    assert client.get("/v1/hcm/employees", headers=session).status_code == 200
+    # Solo lectura: no puede crear empleados aunque lo intente.
+    denied = client.post("/v1/hcm/employees", headers=ik(session), json=employee_body())
+    assert denied.status_code == 403
+
+
+def test_sso_rechaza_tokens_que_no_son_del_portal(client):
+    from datetime import datetime, timezone
+
+    invalid = [
+        portal_token(secret="otra-clave"),
+        portal_token(aud="crm"),
+        portal_token(iss="alguien"),
+        portal_token(exp=datetime(2020, 1, 1, tzinfo=timezone.utc)),
+        portal_token(role="superadmin"),
+        portal_token(tenant_id="no-es-uuid"),
+        "basura",
+    ]
+    for token in invalid:
+        response = client.post("/v1/hcm/auth/sso", json={"token": token})
+        assert response.status_code in (401, 403), token

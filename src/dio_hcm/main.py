@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from dio_hcm.api import router
+from dio_hcm.session_api import router as session_router
 from dio_hcm.db import align_schema, build_fernet, make_engine, make_session_factory
 from dio_hcm.errors import ApiError
 from dio_hcm.ports import LocalErp, LocalMdm
@@ -68,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         return {"status": "ok", "service": "hcm"}
 
+    app.include_router(session_router)
     app.include_router(router)
     return app
 

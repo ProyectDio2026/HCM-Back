@@ -13,7 +13,11 @@ class Settings(BaseSettings):
     # Clave para cifrar los datos sensibles (salario, cuenta). Obligatoria y sin valor en el código:
     # local y producción comparten la base, así que deben usar la misma.
     data_key: str
-    auth_mode: str = "dev"
+    # Clave compartida con el portal Login (SSO_SECRET allá): verifica su firma.
+    sso_secret: str
+    # Clave propia de HCM para firmar sus sesiones.
+    session_secret: str
+    session_minutes: int = 480
 
     def resolved_database_url(self) -> str:
         if not self.database_password or not self.database_url.startswith("postgresql"):
