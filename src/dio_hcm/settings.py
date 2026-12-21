@@ -10,7 +10,9 @@ class Settings(BaseSettings):
     # y esquema donde viven las tablas (en Supabase: "hcm").
     database_password: str = ""
     database_schema: str = ""
-    data_key: str = "dio-hcm-dev-data-key"
+    # Clave para cifrar los datos sensibles (salario, cuenta). Obligatoria y sin valor en el código:
+    # local y producción comparten la base, así que deben usar la misma.
+    data_key: str
     auth_mode: str = "dev"
 
     def resolved_database_url(self) -> str:
